@@ -385,5 +385,15 @@ Return the chosen command when it was executed."
     (with-eval-after-load 'magit
       (setq magit-git-executable (expand-file-name "git" libexec)))))
 
+;; Info manuals are shipped under runtime/share/info.
+(let* ((home (getenv "HOME"))
+       (runtime (and home (file-name-directory (directory-file-name home))))
+       (info (and runtime (expand-file-name "share/info" runtime))))
+  (when (and info (file-directory-p info))
+    (with-eval-after-load 'info
+      (add-to-list 'Info-default-directory-list info)
+      (when (boundp 'Info-additional-directory-list)
+        (add-to-list 'Info-additional-directory-list info)))))
+
 (provide 'ohos-win)
 ;;; ohos-win.el ends here
