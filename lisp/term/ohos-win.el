@@ -322,5 +322,68 @@ Return the chosen command when it was executed."
 
 
 
+;; Prefer the bundled busybox ash as the default shell.  It is a signed HAP
+;; native lib reached through runtime/libexec/ash; the system /bin/sh only
+;; knows system programs.  Users can still override `shell-file-name' in
+;; their init file.
+(let* ((home (getenv "HOME"))
+       (libexec (and home
+                     (expand-file-name
+                      "libexec/"
+                      (file-name-directory (directory-file-name home)))))
+       (ash (and libexec (expand-file-name "ash" libexec))))
+  (when (and ash (file-executable-p ash))
+    (defvar ohos-term-shell ash
+      "Bundled ash used by term.el for the stty wrapper on OHOS.")
+    (when (or (not (boundp 'shell-file-name))
+              (member shell-file-name '("/bin/sh" "/system/bin/sh")))
+      (setq shell-file-name ash))
+    ;; ash can only find the busybox applet stubs when libexec is on PATH.
+    ;; Append it after the system directories so system programs win.
+    (let ((path (or (getenv "PATH") "/system/bin:/system/xbin")))
+      (unless (member libexec (split-string path ":" t))
+        (setenv "PATH" (concat path ":" libexec))))
+    ;; Git resolves helper binaries through GIT_EXEC_PATH; point it at the
+    ;; closed stub repository so the preload shim can map them.
+    (setenv "GIT_EXEC_PATH" (directory-file-name libexec))
+    ;; Git init templates (hooks etc.) ship under runtime/etc; use them
+    ;; instead of the build-time /usr/share path.
+    (let ((templates (expand-file-name
+                      "etc/git-core/templates"
+                      (file-name-directory (directory-file-name home)))))
+      (when (file-directory-p templates)
+        (setenv "GIT_TEMPLATE_DIR" templates)))))
+
+;; Emacs invokes these programs directly (rgrep, dired); point them at the
+;; bundled busybox aliases so they do not depend on /system/bin.  They are
+;; absolute runtime/libexec paths, so PATH ordering does not matter.
+(let* ((home (getenv "HOME"))
+       (libexec (and home
+                     (expand-file-name
+                      "libexec/"
+                      (file-name-directory (directory-file-name home))))))
+  (when (and libexec (file-executable-p (expand-file-name "grep" libexec)))
+    (with-eval-after-load 'grep
+      (setq grep-program (expand-file-name "grep" libexec))
+      (when (boundp 'find-program)
+        (setq find-program (expand-file-name "find" libexec))))
+    (with-eval-after-load 'find-dired
+      (setq find-program (expand-file-name "find" libexec)))
+    (when (boundp 'insert-directory-program)
+      (setq insert-directory-program (expand-file-name "ls" libexec)))
+    (with-eval-after-load 'dired
+      (when (boundp 'insert-directory-program)
+        (setq insert-directory-program (expand-file-name "ls" libexec)))
+      ;; OHOS ships /etc/passwd with malformed records; busybox ls then
+      ;; prints "ls: /etc/passwd: bad record" and Dired turns stderr into
+      ;; *ls error*.  Numeric uid/gid avoids the passwd/group lookup.
+      (setq dired-listing-switches "-aln"))
+    (with-eval-after-load 'vc-git
+      (setq vc-git-program (expand-file-name "git" libexec)))
+    ;; Magit defaults to the bare name "git"; the loader now resolves
+    ;; bare names through PATH, but keep the absolute path explicit too.
+    (with-eval-after-load 'magit
+      (setq magit-git-executable (expand-file-name "git" libexec)))))
+
 (provide 'ohos-win)
 ;;; ohos-win.el ends here
